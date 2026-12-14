@@ -43,7 +43,15 @@ figcaption{padding:8px 12px;font-size:14px;font-weight:600;background:var(--pane
 form{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
 input[type=tel]{flex:1 1 240px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
 #push-name{display:block;width:100%;max-width:360px;margin-top:6px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
-input:focus{outline:3px solid var(--aqua)}
+.chat{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;background:var(--panel2);border-radius:14px;padding:12px}
+.chat p{margin:0;max-width:85%;padding:8px 12px;border-radius:14px;font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat .me{align-self:flex-end;background:var(--lime);color:var(--bg)}
+.chat .them{align-self:flex-start;background:#1B6E56}
+.chat .none{align-self:center;color:var(--mut);padding:8px}
+.chat time{display:block;font-size:12px;opacity:.75}
+#chat-text{flex:1 1 240px;min-height:52px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit;resize:vertical}
+#chat-form .btn{align-self:flex-end}
+input:focus,textarea:focus{outline:3px solid var(--aqua)}
 ul.l{margin:0;padding-left:22px}ul.l li{margin:6px 0}
 footer{padding:30px 0 60px;color:var(--mut);font-size:15px}
 small{color:var(--mut)}
@@ -104,7 +112,7 @@ small{color:var(--mut)}
 <section id="ethics"><div class="card" style="--c:var(--coral)">
 <h2>Ethics and disclosure</h2>
 <ul class="l">
-<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no phone number. If you choose to add a name, it is kept with that ID only so the researcher can message you directly, and it is deleted when you turn notifications off.</li>
+<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no phone number. If you choose to add a name, it is kept with that ID only so the researcher can message you directly, along with any messages you exchange with the researcher. All of it is deleted when you turn notifications off.</li>
 <li>IRB review and written site permission come before any collection.</li>
 <li>The camera sees bin contents only.</li>
 <li><b>Conflict of interest:</b> I founded EverGreen, a smart-bin startup. Its bin is not used in this study, and I will report every result, whatever it shows.</li>
@@ -123,6 +131,16 @@ small{color:var(--mut)}
 <input type="text" id="push-name" maxlength="40" autocomplete="name" placeholder="First name or nickname"></p>
 <p><button class="btn" id="push-btn" type="button" hidden>Turn on notifications</button></p>
 <p role="status"><small id="push-status"></small></p>
+<div id="messages" hidden>
+<h3 style="margin-top:26px">Messages</h3>
+<p>Message the researcher directly. Replies arrive as a notification and show up here.</p>
+<div class="chat" id="chat-log" role="log" aria-live="polite" aria-label="Conversation with the researcher" tabindex="0"></div>
+<form id="chat-form">
+  <textarea id="chat-text" maxlength="500" rows="2" required aria-label="Your message" placeholder="Write a message"></textarea>
+  <button class="btn" type="submit" id="chat-send">Send</button>
+</form>
+<p role="status"><small id="chat-status"></small></p>
+</div>
 <h3 style="margin-top:26px">Text updates</h3>
 <p>Want text updates about approvals, pilot dates, or results? Request texts at your mobile number.</p>
 <form id="signup" action="mailto:kdeerthi@gmail.com" method="post" enctype="text/plain">
@@ -183,6 +201,12 @@ const NOTIFY_URL = 'https://green-math-402e.judefroemsdorf.workers.dev';
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }).then((res) => res.ok).catch(() => false);
+  // Like tell(), but returns the Worker's answer (or an { error } object).
+  const ask = (data) => fetch(NOTIFY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }).then((res) => res.json()).catch(() => ({ error: 'Could not connect. Check your connection and try again.' }));
   nameInput.value = readSaved().name || '';
   const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -240,8 +264,63 @@ const NOTIFY_URL = 'https://green-math-402e.judefroemsdorf.workers.dev';
     };
     nameInput.addEventListener('change', sync);
 
+    // ---- Direct messages with the researcher ----
+    const chatBox = document.getElementById('messages');
+    const chatLog = document.getElementById('chat-log');
+    const chatForm = document.getElementById('chat-form');
+    const chatText = document.getElementById('chat-text');
+    const chatSend = document.getElementById('chat-send');
+    const chatNote = document.getElementById('chat-status');
+    const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    let shown = '';
+
+    const drawChat = (messages) => {
+      const stamp = messages.length + ':' + (messages.at(-1)?.at || '');
+      if (stamp === shown) return;
+      shown = stamp;
+      chatLog.replaceChildren(...(messages.length ? messages.map((m) => {
+        const bubble = document.createElement('p');
+        bubble.className = m.from === 'user' ? 'me' : 'them';
+        const time = document.createElement('time');
+        time.dateTime = m.at;
+        time.textContent = (m.from === 'user' ? 'You' : 'Researcher') + ' · ' + when(m.at);
+        bubble.append(m.text, time);
+        return bubble;
+      }) : [Object.assign(document.createElement('p'), { className: 'none', textContent: 'No messages yet.' })]));
+      chatLog.scrollTop = chatLog.scrollHeight;
+    };
+
+    const loadChat = async () => {
+      if (!(sub.optedIn && sub.id) || document.visibilityState !== 'visible') return;
+      const data = await ask({ action: 'thread', subscriptionId: sub.id });
+      if (data.ok) drawChat(data.messages);
+    };
+    setInterval(loadChat, 20000);
+    document.addEventListener('visibilitychange', loadChat);
+    try { OneSignal.Notifications.addEventListener('foregroundWillDisplay', () => setTimeout(loadChat, 1500)); } catch {}
+
+    chatForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const text = chatText.value.trim();
+      if (!text || !sub.id) return;
+      chatSend.disabled = true;
+      chatNote.textContent = 'Sending…';
+      await sync(); // make sure this device is on the list first
+      const data = await ask({ action: 'reply', subscriptionId: sub.id, text });
+      chatSend.disabled = false;
+      if (data.ok) {
+        chatText.value = '';
+        chatNote.textContent = '';
+        drawChat(data.messages);
+      } else {
+        chatNote.textContent = data.error || 'That did not send. Try again.';
+      }
+    });
+
     const render = () => {
       sync();
+      chatBox.hidden = !(sub.optedIn && sub.id);
+      loadChat();
       nameRow.hidden = Notification.permission === 'denied';
       btn.hidden = false;
       btn.disabled = false;

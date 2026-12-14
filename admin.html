@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Send a notification | Beyond the Sign</title>
+<title>Notifications and messages | Beyond the Sign</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#07271F">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -24,12 +24,18 @@ button.alt{background:var(--panel2);color:#fff;border:1px solid rgba(255,255,255
 button:disabled{opacity:.55;cursor:default}
 small{color:var(--mut)}
 .count{float:right;font-weight:400;font-size:14px;color:var(--mut)}
+.chat{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;background:var(--panel2);border-radius:14px;padding:12px}
+.chat p{margin:0;max-width:85%;padding:8px 12px;border-radius:14px;font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat .me{align-self:flex-end;background:var(--lime);color:var(--bg)}
+.chat .them{align-self:flex-start;background:#1B6E56}
+.chat .none{align-self:center;color:var(--mut);padding:8px}
+.chat time{display:block;font-size:12px;opacity:.75}
 #result{margin:18px 0 0;font-weight:600;min-height:1.5em}
 #result.ok{color:var(--lime)}#result.bad{color:var(--coral)}
 </style></head><body>
 <div class="wrap">
 <p><a href="index.html">&larr; Back to the study page</a></p>
-<h1>Send a notification</h1>
+<h1>Notifications and messages</h1>
 <p><small>Admin only. Whatever you send goes out right away and cannot be taken back.</small></p>
 
 <form class="card" id="send" autocomplete="off">
@@ -41,8 +47,15 @@ small{color:var(--mut)}
   <div class="row" style="margin-top:10px">
     <button type="button" class="alt small" id="load-btn">Load subscriber list</button>
     <button type="button" class="alt small" id="remove-btn" hidden>Remove this person from the list</button>
+    <button type="button" class="alt small" id="alert-btn" hidden>Alert this phone when anyone replies</button>
   </div>
-  <p style="margin:8px 0 0"><small id="list-note">Enter the password, then load the list to message one person.</small></p>
+  <p style="margin:8px 0 0"><small id="list-note">Enter the password, then load the list to message one person and read replies.</small></p>
+  <p style="margin:4px 0 0"><small id="alert-note"></small></p>
+
+  <div id="thread-box" hidden>
+    <label id="thread-label">Conversation</label>
+    <div class="chat" id="thread" role="log" aria-live="polite" aria-labelledby="thread-label" tabindex="0"></div>
+  </div>
 
   <label for="title">Title <span class="count" id="title-count"></span></label>
   <input type="text" id="title" maxlength="80" placeholder="Beyond the Sign">
@@ -76,7 +89,13 @@ const to = document.getElementById('to');
 const loadBtn = document.getElementById('load-btn');
 const removeBtn = document.getElementById('remove-btn');
 const listNote = document.getElementById('list-note');
-const buttons = [sendBtn, checkBtn, loadBtn, removeBtn];
+const alertBtn = document.getElementById('alert-btn');
+const alertNote = document.getElementById('alert-note');
+const threadBox = document.getElementById('thread-box');
+const thread = document.getElementById('thread');
+const buttons = [sendBtn, checkBtn, loadBtn, removeBtn, alertBtn];
+let alertId = '';
+let shown = '';
 const busy = (on) => buttons.forEach((b) => { b.disabled = on; });
 const toName = () => to.selectedOptions[0].dataset.name || 'this person';
 const configured = !SEND_URL.startsWith('YOUR-');
@@ -114,10 +133,11 @@ const explain = (err) => err instanceof TypeError
   : err.message;
 
 function post(dryRun) {
-  // Default link: the study page that sits next to this admin page.
+  // Default link: the study page next to this admin page. A message to one
+  // person opens straight at their conversation.
   let url = link.value.trim();
   if (!url) {
-    try { url = new URL('index.html', location.href).href; } catch { url = ''; }
+    try { url = new URL(to.value ? 'index.html#messages' : 'index.html', location.href).href; } catch { url = ''; }
   }
   return call({
     action: 'send',
@@ -130,27 +150,87 @@ function post(dryRun) {
 }
 
 // ---- Subscriber list ----
-function fillList(subscribers) {
+const optionText = (o) => `${o.dataset.label}${+o.dataset.unread ? ` · ${o.dataset.unread} new` : ''}`;
+
+function fillList(data) {
+  const subscribers = data.subscribers;
+  alertId = data.alertId || '';
   const keep = to.value;
   to.length = 1; // keep the "Everyone" choice
   for (const person of subscribers) {
-    const option = new Option(`${person.name || 'No name given'} (joined ${person.joined || 'unknown'})`, person.id);
+    const option = new Option('', person.id);
     option.dataset.name = person.name || 'the unnamed device';
+    option.dataset.label = `${person.name || 'No name given'} (joined ${person.joined || 'unknown'})`;
+    option.dataset.unread = person.unread || 0;
+    option.text = optionText(option);
     to.add(option);
   }
   to.value = [...to.options].some((o) => o.value === keep) ? keep : '';
   to.dispatchEvent(new Event('change'));
+  const waiting = subscribers.filter((p) => p.unread).length;
+  loadBtn.textContent = 'Refresh list';
   listNote.textContent = subscribers.length
-    ? `${subscribers.length} on the list. People appear here after they turn notifications on.`
+    ? `${subscribers.length} on the list${waiting ? `, ${waiting} with new messages` : ''}. People appear here after they turn notifications on.`
     : 'Nobody is on the list yet. People appear here after they turn notifications on.';
+  const alertOption = [...to.options].find((o) => o.value === alertId);
+  alertNote.textContent = alertId
+    ? `Reply alerts go to: ${alertOption ? alertOption.dataset.name : 'a device no longer on the list'}.`
+    : 'To get a notification when someone writes, pick your own phone in the list and press "Alert this phone when anyone replies".';
 }
+
+// ---- Conversation with the selected person ----
+const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function drawThread(messages) {
+  const stamp = to.value + ':' + messages.length + ':' + (messages.at(-1)?.at || '');
+  if (stamp === shown) return;
+  shown = stamp;
+  thread.replaceChildren(...(messages.length ? messages.map((m) => {
+    const bubble = document.createElement('p');
+    bubble.className = m.from === 'admin' ? 'me' : 'them';
+    const time = document.createElement('time');
+    time.dateTime = m.at;
+    time.textContent = (m.from === 'admin' ? 'You' : toName()) + ' · ' + when(m.at);
+    bubble.append(m.text, time);
+    return bubble;
+  }) : [Object.assign(document.createElement('p'), { className: 'none', textContent: 'No messages yet.' })]));
+  thread.scrollTop = thread.scrollHeight;
+}
+
+async function loadThread() {
+  const id = to.value;
+  if (!id || !password.value || document.visibilityState !== 'visible') return;
+  try {
+    const data = await call({ action: 'adminThread', subscriptionId: id });
+    if (to.value !== id) return; // the admin picked someone else meanwhile
+    drawThread(data.messages);
+    const option = to.selectedOptions[0];
+    option.dataset.unread = 0; // reading it marks it as seen
+    option.text = optionText(option);
+  } catch {}
+}
+setInterval(loadThread, 20000);
+document.addEventListener('visibilitychange', loadThread);
+
+alertBtn.addEventListener('click', async () => {
+  if (!to.value) return;
+  busy(true);
+  try {
+    const clear = alertId === to.value;
+    await call({ action: 'setAlert', subscriptionId: clear ? '' : to.value });
+    fillList(await call({ action: 'list' }));
+  } catch (err) {
+    alertNote.textContent = explain(err);
+  }
+  busy(false);
+});
 
 async function loadList() {
   if (!password.value) { password.focus(); return; }
   busy(true);
   listNote.textContent = 'Loading…';
   try {
-    fillList((await call({ action: 'list' })).subscribers);
+    fillList(await call({ action: 'list' }));
   } catch (err) {
     listNote.textContent = explain(err);
   }
@@ -159,17 +239,23 @@ async function loadList() {
 loadBtn.addEventListener('click', loadList);
 
 to.addEventListener('change', () => {
-  removeBtn.hidden = !to.value;
+  removeBtn.hidden = alertBtn.hidden = threadBox.hidden = !to.value;
+  alertBtn.textContent = to.value && to.value === alertId ? 'Stop reply alerts to this phone' : 'Alert this phone when anyone replies';
+  if (to.value) {
+    thread.replaceChildren();
+    shown = '';
+    loadThread();
+  }
   sendBtn.textContent = to.value ? `Send to ${toName()}` : 'Send to everyone';
 });
 
 removeBtn.addEventListener('click', async () => {
-  if (!to.value || !confirm(`Remove ${toName()} from the list? They keep getting messages sent to everyone.`)) return;
+  if (!to.value || !confirm(`Remove ${toName()} from the list and delete the conversation? They keep getting messages sent to everyone.`)) return;
   busy(true);
   try {
     await call({ action: 'remove', subscriptionId: to.value });
     to.value = '';
-    fillList((await call({ action: 'list' })).subscribers);
+    fillList(await call({ action: 'list' }));
   } catch (err) {
     listNote.textContent = explain(err);
   }
@@ -180,7 +266,8 @@ async function run(dryRun) {
   busy(true);
   show(dryRun ? 'Checking…' : 'Sending…');
   try {
-    await post(dryRun);
+    const data = await post(dryRun);
+    if (data.messages) drawThread(data.messages);
     if (dryRun) {
       show('Password is correct. Nothing was sent.', 'ok');
     } else {
