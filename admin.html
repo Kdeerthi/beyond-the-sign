@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Send a notification | Beyond the Sign</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#07271F">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07271F;--panel:#0E4535;--panel2:#0A2E24;--text:#fff;--mut:#BFD6CC;--lime:#B8F34A;--aqua:#38D9C0;--coral:#FF7A66}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.55;font-size:18px}
+.wrap{max-width:640px;margin:0 auto;padding:40px 20px 60px}
+h1{font-family:'Space Grotesk',Inter,sans-serif;line-height:1.1;margin:0 0 6px;font-size:36px}
+a{color:var(--lime)}
+.card{background:linear-gradient(160deg,#17614B,var(--panel));border-top:8px solid var(--lime);border-radius:20px;padding:28px;margin-top:22px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+label{display:block;font-weight:600;margin:16px 0 6px}
+label small{font-weight:400}
+input,textarea{width:100%;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
+textarea{min-height:120px;resize:vertical}
+input:focus,textarea:focus{outline:3px solid var(--aqua)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+button{font:inherit;font-weight:600;font-size:17px;padding:12px 22px;border-radius:999px;border:0;cursor:pointer;background:var(--lime);color:var(--bg)}
+button.alt{background:var(--panel2);color:#fff;border:1px solid rgba(255,255,255,.25)}
+button:disabled{opacity:.55;cursor:default}
+small{color:var(--mut)}
+.count{float:right;font-weight:400;font-size:14px;color:var(--mut)}
+#result{margin:18px 0 0;font-weight:600;min-height:1.5em}
+#result.ok{color:var(--lime)}#result.bad{color:var(--coral)}
+</style></head><body>
+<div class="wrap">
+<p><a href="index.html">&larr; Back to the study page</a></p>
+<h1>Send a notification</h1>
+<p><small>Admin only. Whatever you send goes to every phone that turned on notifications, right away, and cannot be taken back.</small></p>
+
+<form class="card" id="send" autocomplete="off">
+  <label for="password" style="margin-top:0">Admin password</label>
+  <input type="password" id="password" required autocomplete="current-password">
+
+  <label for="title">Title <span class="count" id="title-count"></span></label>
+  <input type="text" id="title" maxlength="80" placeholder="Beyond the Sign">
+
+  <label for="message">Message <span class="count" id="message-count"></span></label>
+  <textarea id="message" maxlength="300" required placeholder="IRB approval came through. Pilots start in January."></textarea>
+
+  <label for="link">Link to open when tapped <small>(optional)</small></label>
+  <input type="url" id="link" placeholder="Leave blank to open the study page">
+
+  <div class="row">
+    <button type="submit" id="send-btn">Send to everyone</button>
+    <button type="button" class="alt" id="check-btn">Check password only</button>
+  </div>
+  <p id="result" role="status"></p>
+</form>
+</div>
+<script>
+// Paste the address of the Cloudflare Worker here (it ends in .workers.dev).
+const SEND_URL = 'green-math-402e.judefroemsdorf.workers.dev';
+
+const form = document.getElementById('send');
+const password = document.getElementById('password');
+const title = document.getElementById('title');
+const message = document.getElementById('message');
+const link = document.getElementById('link');
+const sendBtn = document.getElementById('send-btn');
+const checkBtn = document.getElementById('check-btn');
+const result = document.getElementById('result');
+const configured = !SEND_URL.startsWith('YOUR-');
+
+function show(text, kind) {
+  result.textContent = text;
+  result.className = kind || '';
+}
+
+function counter(field, out) {
+  const update = () => { out.textContent = `${field.value.length}/${field.maxLength}`; };
+  field.addEventListener('input', update);
+  update();
+}
+counter(title, document.getElementById('title-count'));
+counter(message, document.getElementById('message-count'));
+
+if (!configured) {
+  sendBtn.disabled = checkBtn.disabled = true;
+  show('Sending is not set up yet: the Worker address has not been added to this page.', 'bad');
+}
+
+async function post(dryRun) {
+  // Default link: the study page that sits next to this admin page.
+  const url = link.value.trim() || new URL('index.html', location.href).href;
+  const res = await fetch(SEND_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      password: password.value,
+      title: title.value,
+      message: dryRun ? (message.value || 'check') : message.value,
+      url: /^https:\/\//i.test(url) ? url : '',
+      dryRun,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || `Something went wrong (${res.status}).`);
+  return data;
+}
+
+async function run(dryRun) {
+  sendBtn.disabled = checkBtn.disabled = true;
+  show(dryRun ? 'Checking…' : 'Sending…');
+  try {
+    await post(dryRun);
+    if (dryRun) {
+      show('Password is correct. Nothing was sent.', 'ok');
+    } else {
+      show('Sent. It should reach phones within a minute.', 'ok');
+      message.value = '';
+      message.dispatchEvent(new Event('input'));
+    }
+  } catch (err) {
+    show(err instanceof TypeError ? 'Could not reach the sender. Check your connection and the Worker address.' : err.message, 'bad');
+  }
+  sendBtn.disabled = checkBtn.disabled = false;
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!configured) return;
+  const preview = `${title.value.trim() || 'Beyond the Sign'}\n\n${message.value.trim()}`;
+  if (!confirm(`Send this to every subscribed phone now?\n\n${preview}`)) return;
+  run(false);
+});
+
+checkBtn.addEventListener('click', () => {
+  if (!password.value) { password.focus(); return; }
+  run(true);
+});
+</script>
+</body></html>
