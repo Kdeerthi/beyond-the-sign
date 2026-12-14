@@ -41,7 +41,6 @@ figcaption{padding:8px 12px;font-size:14px;font-weight:600;background:var(--pane
 .upd time{display:block;font-size:14px;font-weight:700;color:var(--lime)}
 .video{max-width:640px;aspect-ratio:16/9;border:3px dashed rgba(255,255,255,.4);border-radius:14px;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);padding:16px;background:var(--panel2)}
 form{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
-input[type=tel]{flex:1 1 240px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
 #push-name{display:block;width:100%;max-width:360px;margin-top:6px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
 .chat{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;background:var(--panel2);border-radius:14px;padding:12px}
 .chat p{margin:0;max-width:85%;padding:8px 12px;border-radius:14px;font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -112,7 +111,7 @@ small{color:var(--mut)}
 <section id="ethics"><div class="card" style="--c:var(--coral)">
 <h2>Ethics and disclosure</h2>
 <ul class="l">
-<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no phone number. If you choose to add a name, it is kept with that ID only so the researcher can message you directly, along with any messages you exchange with the researcher. All of it is deleted when you turn notifications off.</li>
+<li>No people are studied. The study does not collect names, survey responses, or other personal information. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no phone number. If you choose to add a name, it is kept with that ID only so the researcher can message you directly, along with any messages you exchange with the researcher. All of it is deleted when you turn notifications off.</li>
 <li>IRB review and written site permission come before any collection.</li>
 <li>The camera sees bin contents only.</li>
 <li><b>Conflict of interest:</b> I founded EverGreen, a smart-bin startup. Its bin is not used in this study, and I will report every result, whatever it shows.</li>
@@ -141,44 +140,11 @@ small{color:var(--mut)}
 </form>
 <p role="status"><small id="chat-status"></small></p>
 </div>
-<h3 style="margin-top:26px">Text updates</h3>
-<p>Want text updates about approvals, pilot dates, or results? Request texts at your mobile number.</p>
-<form id="signup" action="mailto:kdeerthi@gmail.com" method="post" enctype="text/plain">
-  <input type="tel" id="phone" name="Mobile number" autocomplete="tel" placeholder="(479) 555-0123" maxlength="30" required aria-label="Mobile phone number" aria-describedby="signup-help">
-  <button class="btn" type="submit">Request text updates</button>
-</form>
-<p id="signup-help"><small>Sending the request gives permission to text you about this study. Your email app opens with your request and mobile number. Send that email to complete your request. Automated texts are still being set up.</small></p>
-<p role="status"><small id="signup-status"></small></p>
 </div></section>
 
 <footer>Sources: EPA (2018); APR (2022); NASEM (2025); Cakanlar, Hunter and Nenkov (2025); Wu (2018); O’Connor (2010); Rosenthal and Linder (2021). Contact: <a href="mailto:kdeerthi@gmail.com" style="color:var(--lime)">kdeerthi@gmail.com</a> · <a href="admin.html" style="color:var(--mut)">Admin</a></footer>
 </div>
 <script>
-const signup = document.getElementById('signup');
-const phone = document.getElementById('phone');
-const status = document.getElementById('signup-status');
-
-phone.addEventListener('input', () => {
-  phone.setCustomValidity('');
-  status.textContent = '';
-});
-
-signup.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const number = phone.value.trim();
-  const digits = number.replace(/\D/g, '');
-  if (!/^\+?[0-9(). -]+$/.test(number) || digits.length < 7 || digits.length > 15) {
-    phone.setCustomValidity('Enter a mobile phone number, such as (479) 555-0123.');
-    phone.reportValidity();
-    return;
-  }
-
-  const subject = encodeURIComponent('Beyond the Sign: text updates signup');
-  const body = encodeURIComponent(`I agree to receive text messages about Beyond the Sign at ${number}.`);
-  status.textContent = 'Send the prepared email to complete your request.';
-  location.href = `mailto:kdeerthi@gmail.com?subject=${subject}&body=${body}`;
-});
-
 // ---- Phone push notifications (OneSignal) ----
 // Paste the App ID from the OneSignal dashboard (Settings > Keys & IDs) here.
 const ONESIGNAL_APP_ID = 'bec2be20-3945-462d-a137-b61ede6e3427';
