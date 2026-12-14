@@ -2,6 +2,9 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Beyond the Sign | AP Research study</title>
 <meta name="description" content="Does a 'Do not recycle these items' sign change what ends up in public recycling bins? Protocol, signs, and updates from a Bentonville High School AP Research study.">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#07271F">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
 <style>
@@ -100,7 +103,7 @@ small{color:var(--mut)}
 <section id="ethics"><div class="card" style="--c:var(--coral)">
 <h2>Ethics and disclosure</h2>
 <ul class="l">
-<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates.</li>
+<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no name or phone number.</li>
 <li>IRB review and written site permission come before any collection.</li>
 <li>The camera sees bin contents only.</li>
 <li><b>Conflict of interest:</b> I founded EverGreen, a smart-bin startup. Its bin is not used in this study, and I will report every result, whatever it shows.</li>
@@ -108,6 +111,16 @@ small{color:var(--mut)}
 
 <section id="follow"><div class="card" style="--c:var(--lime)">
 <h2>Get updates</h2>
+<h3>Phone notifications</h3>
+<p>Get a notification on your phone when a new update is posted. No phone number needed, and you can turn it off at any time.</p>
+<ol class="l" id="push-ios" hidden>
+<li>On iPhone or iPad, open this page in Safari.</li>
+<li>Tap the Share button, then <b>Add to Home Screen</b>.</li>
+<li>Open Beyond the Sign from your home screen and tap <b>Turn on notifications</b>.</li>
+</ol>
+<p><button class="btn" id="push-btn" type="button" hidden>Turn on notifications</button></p>
+<p role="status"><small id="push-status"></small></p>
+<h3 style="margin-top:26px">Text updates</h3>
 <p>Want text updates about approvals, pilot dates, or results? Request texts at your mobile number.</p>
 <form id="signup" action="mailto:kdeerthi@gmail.com" method="post" enctype="text/plain">
   <input type="tel" id="phone" name="Mobile number" autocomplete="tel" placeholder="(479) 555-0123" maxlength="30" required aria-label="Mobile phone number" aria-describedby="signup-help">
@@ -144,5 +157,88 @@ signup.addEventListener('submit', (event) => {
   status.textContent = 'Send the prepared email to complete your request.';
   location.href = `mailto:kdeerthi@gmail.com?subject=${subject}&body=${body}`;
 });
+
+// ---- Phone push notifications (OneSignal) ----
+// Paste the App ID from the OneSignal dashboard (Settings > Keys & IDs) here.
+const ONESIGNAL_APP_ID = 'bec2be20-3945-462d-a137-b61ede6e3427';
+
+(() => {
+  const btn = document.getElementById('push-btn');
+  const note = document.getElementById('push-status');
+  const iosSteps = document.getElementById('push-ios');
+  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+  if (ONESIGNAL_APP_ID.startsWith('YOUR-')) {
+    note.textContent = 'Phone notifications are still being set up. Check back soon.';
+    return;
+  }
+  // iPhones only allow notifications from a page added to the home screen.
+  if (isIos && !installed) {
+    iosSteps.hidden = false;
+    return;
+  }
+  if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    note.textContent = 'This browser does not support notifications. Try Chrome on Android, or Safari on iPhone.';
+    return;
+  }
+
+  const folder = location.pathname.replace(/[^/]*$/, '');
+  const sdk = document.createElement('script');
+  sdk.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+  sdk.defer = true;
+  sdk.onerror = () => { note.textContent = 'Notifications could not load. A content blocker may be stopping them.'; };
+  document.head.appendChild(sdk);
+
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  window.OneSignalDeferred.push(async (OneSignal) => {
+    try {
+      await OneSignal.init({
+        appId: ONESIGNAL_APP_ID,
+        serviceWorkerPath: (folder + 'OneSignalSDKWorker.js').replace(/^\//, ''),
+        serviceWorkerParam: { scope: folder },
+      });
+    } catch (err) {
+      console.error(err);
+      note.textContent = 'Notifications could not start on this page.';
+      return;
+    }
+
+    const sub = OneSignal.User.PushSubscription;
+    const render = () => {
+      btn.hidden = false;
+      btn.disabled = false;
+      if (Notification.permission === 'denied') {
+        btn.disabled = true;
+        btn.textContent = 'Notifications blocked';
+        note.textContent = 'Notifications are blocked for this site. Allow them in your browser or phone settings, then reload.';
+      } else if (sub.optedIn) {
+        btn.textContent = 'Turn off notifications';
+        note.textContent = 'Notifications are on for this device.';
+      } else {
+        btn.textContent = 'Turn on notifications';
+        note.textContent = '';
+      }
+    };
+
+    sub.addEventListener('change', render);
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        if (sub.optedIn) {
+          await sub.optOut();
+        } else {
+          if (Notification.permission !== 'granted') await OneSignal.Notifications.requestPermission();
+          if (Notification.permission === 'granted') await sub.optIn();
+        }
+      } catch (err) {
+        console.error(err);
+      }
+      render();
+    });
+    render();
+  });
+})();
 </script>
 </body></html>
