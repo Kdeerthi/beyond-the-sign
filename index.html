@@ -42,6 +42,7 @@ figcaption{padding:8px 12px;font-size:14px;font-weight:600;background:var(--pane
 .video{max-width:640px;aspect-ratio:16/9;border:3px dashed rgba(255,255,255,.4);border-radius:14px;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);padding:16px;background:var(--panel2)}
 form{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
 input[type=tel]{flex:1 1 240px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
+#push-name{display:block;width:100%;max-width:360px;margin-top:6px;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
 input:focus{outline:3px solid var(--aqua)}
 ul.l{margin:0;padding-left:22px}ul.l li{margin:6px 0}
 footer{padding:30px 0 60px;color:var(--mut);font-size:15px}
@@ -103,7 +104,7 @@ small{color:var(--mut)}
 <section id="ethics"><div class="card" style="--c:var(--coral)">
 <h2>Ethics and disclosure</h2>
 <ul class="l">
-<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no name or phone number.</li>
+<li>No people are studied. The study does not collect names, survey responses, or other personal information. Phone numbers shared through the optional updates signup are used only for study updates. Optional phone notifications are delivered through OneSignal, which stores an anonymous device ID and no phone number. If you choose to add a name, it is kept with that ID only so the researcher can message you directly, and it is deleted when you turn notifications off.</li>
 <li>IRB review and written site permission come before any collection.</li>
 <li>The camera sees bin contents only.</li>
 <li><b>Conflict of interest:</b> I founded EverGreen, a smart-bin startup. Its bin is not used in this study, and I will report every result, whatever it shows.</li>
@@ -118,6 +119,8 @@ small{color:var(--mut)}
 <li>Tap the Share button, then <b>Add to Home Screen</b>.</li>
 <li>Open Beyond the Sign from your home screen and tap <b>Turn on notifications</b>.</li>
 </ol>
+<p id="push-name-row" hidden><label for="push-name"><b>Your name</b> <small>(optional, lets the researcher send you a direct message)</small></label>
+<input type="text" id="push-name" maxlength="40" autocomplete="name" placeholder="First name or nickname"></p>
 <p><button class="btn" id="push-btn" type="button" hidden>Turn on notifications</button></p>
 <p role="status"><small id="push-status"></small></p>
 <h3 style="margin-top:26px">Text updates</h3>
@@ -161,11 +164,26 @@ signup.addEventListener('submit', (event) => {
 // ---- Phone push notifications (OneSignal) ----
 // Paste the App ID from the OneSignal dashboard (Settings > Keys & IDs) here.
 const ONESIGNAL_APP_ID = 'bec2be20-3945-462d-a137-b61ede6e3427';
+// Address of the Cloudflare Worker (same one admin.html uses). It keeps the subscriber list.
+const NOTIFY_URL = 'https://green-math-402e.judefroemsdorf.workers.dev';
 
 (() => {
   const btn = document.getElementById('push-btn');
   const note = document.getElementById('push-status');
   const iosSteps = document.getElementById('push-ios');
+  const nameRow = document.getElementById('push-name-row');
+  const nameInput = document.getElementById('push-name');
+
+  // What this device last told the subscriber list: { id, name }.
+  const SAVED_KEY = 'bts-push';
+  const readSaved = () => { try { return JSON.parse(localStorage.getItem(SAVED_KEY)) || {}; } catch { return {}; } };
+  const writeSaved = (value) => { try { localStorage.setItem(SAVED_KEY, JSON.stringify(value)); } catch {} };
+  const tell = (data) => fetch(NOTIFY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }).then((res) => res.ok).catch(() => false);
+  nameInput.value = readSaved().name || '';
   const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -206,7 +224,25 @@ const ONESIGNAL_APP_ID = 'bec2be20-3945-462d-a137-b61ede6e3427';
     }
 
     const sub = OneSignal.User.PushSubscription;
+
+    // Keep the subscriber list in step with this device: add it (with the chosen
+    // name) while notifications are on, and take it off when they are turned off.
+    const sync = async () => {
+      const saved = readSaved();
+      const name = nameInput.value.trim();
+      if (sub.optedIn && sub.id) {
+        if (saved.id === sub.id && saved.name === name) return;
+        if (saved.id && saved.id !== sub.id) tell({ action: 'unregister', subscriptionId: saved.id });
+        if (await tell({ action: 'register', subscriptionId: sub.id, name })) writeSaved({ id: sub.id, name });
+      } else if (saved.id) {
+        if (await tell({ action: 'unregister', subscriptionId: saved.id })) writeSaved({ name: saved.name });
+      }
+    };
+    nameInput.addEventListener('change', sync);
+
     const render = () => {
+      sync();
+      nameRow.hidden = Notification.permission === 'denied';
       btn.hidden = false;
       btn.disabled = false;
       if (Notification.permission === 'denied') {

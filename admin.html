@@ -14,11 +14,12 @@ a{color:var(--lime)}
 .card{background:linear-gradient(160deg,#17614B,var(--panel));border-top:8px solid var(--lime);border-radius:20px;padding:28px;margin-top:22px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 label{display:block;font-weight:600;margin:16px 0 6px}
 label small{font-weight:400}
-input,textarea{width:100%;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
+input,textarea,select{width:100%;padding:13px 16px;border-radius:12px;border:2px solid rgba(255,255,255,.25);background:var(--panel2);color:#fff;font:inherit}
 textarea{min-height:120px;resize:vertical}
-input:focus,textarea:focus{outline:3px solid var(--aqua)}
+input:focus,textarea:focus,select:focus{outline:3px solid var(--aqua)}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
 button{font:inherit;font-weight:600;font-size:17px;padding:12px 22px;border-radius:999px;border:0;cursor:pointer;background:var(--lime);color:var(--bg)}
+button.small{font-size:15px;padding:8px 16px}
 button.alt{background:var(--panel2);color:#fff;border:1px solid rgba(255,255,255,.25)}
 button:disabled{opacity:.55;cursor:default}
 small{color:var(--mut)}
@@ -29,11 +30,19 @@ small{color:var(--mut)}
 <div class="wrap">
 <p><a href="index.html">&larr; Back to the study page</a></p>
 <h1>Send a notification</h1>
-<p><small>Admin only. Whatever you send goes to every phone that turned on notifications, right away, and cannot be taken back.</small></p>
+<p><small>Admin only. Whatever you send goes out right away and cannot be taken back.</small></p>
 
 <form class="card" id="send" autocomplete="off">
   <label for="password" style="margin-top:0">Admin password</label>
   <input type="password" id="password" required autocomplete="current-password">
+
+  <label for="to">Send to</label>
+  <select id="to"><option value="">Everyone who turned on notifications</option></select>
+  <div class="row" style="margin-top:10px">
+    <button type="button" class="alt small" id="load-btn">Load subscriber list</button>
+    <button type="button" class="alt small" id="remove-btn" hidden>Remove this person from the list</button>
+  </div>
+  <p style="margin:8px 0 0"><small id="list-note">Enter the password, then load the list to message one person.</small></p>
 
   <label for="title">Title <span class="count" id="title-count"></span></label>
   <input type="text" id="title" maxlength="80" placeholder="Beyond the Sign">
@@ -63,6 +72,13 @@ const link = document.getElementById('link');
 const sendBtn = document.getElementById('send-btn');
 const checkBtn = document.getElementById('check-btn');
 const result = document.getElementById('result');
+const to = document.getElementById('to');
+const loadBtn = document.getElementById('load-btn');
+const removeBtn = document.getElementById('remove-btn');
+const listNote = document.getElementById('list-note');
+const buttons = [sendBtn, checkBtn, loadBtn, removeBtn];
+const busy = (on) => buttons.forEach((b) => { b.disabled = on; });
+const toName = () => to.selectedOptions[0].dataset.name || 'this person';
 const configured = !SEND_URL.startsWith('YOUR-');
 
 function show(text, kind) {
@@ -79,52 +95,111 @@ counter(title, document.getElementById('title-count'));
 counter(message, document.getElementById('message-count'));
 
 if (!configured) {
-  sendBtn.disabled = checkBtn.disabled = true;
+  busy(true);
   show('Sending is not set up yet: the Worker address has not been added to this page.', 'bad');
 }
 
-async function post(dryRun) {
-  // Default link: the study page that sits next to this admin page.
-  const url = link.value.trim() || new URL('index.html', location.href).href;
+async function call(data) {
   const res = await fetch(SEND_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      password: password.value,
-      title: title.value,
-      message: dryRun ? (message.value || 'check') : message.value,
-      url: /^https:\/\//i.test(url) ? url : '',
-      dryRun,
-    }),
+    body: JSON.stringify({ password: password.value, ...data }),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) throw new Error(data.error || `Something went wrong (${res.status}).`);
-  return data;
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out.ok) throw new Error(out.error || `Something went wrong (${res.status}).`);
+  return out;
+}
+const explain = (err) => err instanceof TypeError
+  ? 'Could not reach the sender. Check your connection and the Worker address.'
+  : err.message;
+
+function post(dryRun) {
+  // Default link: the study page that sits next to this admin page.
+  let url = link.value.trim();
+  if (!url) {
+    try { url = new URL('index.html', location.href).href; } catch { url = ''; }
+  }
+  return call({
+    action: 'send',
+    to: dryRun ? '' : to.value,
+    title: title.value,
+    message: dryRun ? (message.value || 'check') : message.value,
+    url: /^https:\/\//i.test(url) ? url : '',
+    dryRun,
+  });
 }
 
+// ---- Subscriber list ----
+function fillList(subscribers) {
+  const keep = to.value;
+  to.length = 1; // keep the "Everyone" choice
+  for (const person of subscribers) {
+    const option = new Option(`${person.name || 'No name given'} (joined ${person.joined || 'unknown'})`, person.id);
+    option.dataset.name = person.name || 'the unnamed device';
+    to.add(option);
+  }
+  to.value = [...to.options].some((o) => o.value === keep) ? keep : '';
+  to.dispatchEvent(new Event('change'));
+  listNote.textContent = subscribers.length
+    ? `${subscribers.length} on the list. People appear here after they turn notifications on.`
+    : 'Nobody is on the list yet. People appear here after they turn notifications on.';
+}
+
+async function loadList() {
+  if (!password.value) { password.focus(); return; }
+  busy(true);
+  listNote.textContent = 'Loading…';
+  try {
+    fillList((await call({ action: 'list' })).subscribers);
+  } catch (err) {
+    listNote.textContent = explain(err);
+  }
+  busy(false);
+}
+loadBtn.addEventListener('click', loadList);
+
+to.addEventListener('change', () => {
+  removeBtn.hidden = !to.value;
+  sendBtn.textContent = to.value ? `Send to ${toName()}` : 'Send to everyone';
+});
+
+removeBtn.addEventListener('click', async () => {
+  if (!to.value || !confirm(`Remove ${toName()} from the list? They keep getting messages sent to everyone.`)) return;
+  busy(true);
+  try {
+    await call({ action: 'remove', subscriptionId: to.value });
+    to.value = '';
+    fillList((await call({ action: 'list' })).subscribers);
+  } catch (err) {
+    listNote.textContent = explain(err);
+  }
+  busy(false);
+});
+
 async function run(dryRun) {
-  sendBtn.disabled = checkBtn.disabled = true;
+  busy(true);
   show(dryRun ? 'Checking…' : 'Sending…');
   try {
     await post(dryRun);
     if (dryRun) {
       show('Password is correct. Nothing was sent.', 'ok');
     } else {
-      show('Sent. It should reach phones within a minute.', 'ok');
+      show(to.value ? `Sent to ${toName()}.` : 'Sent. It should reach phones within a minute.', 'ok');
       message.value = '';
       message.dispatchEvent(new Event('input'));
     }
   } catch (err) {
-    show(err instanceof TypeError ? 'Could not reach the sender. Check your connection and the Worker address.' : err.message, 'bad');
+    show(explain(err), 'bad');
   }
-  sendBtn.disabled = checkBtn.disabled = false;
+  busy(false);
 }
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!configured) return;
   const preview = `${title.value.trim() || 'Beyond the Sign'}\n\n${message.value.trim()}`;
-  if (!confirm(`Send this to every subscribed phone now?\n\n${preview}`)) return;
+  const who = to.value ? `only ${toName()}` : 'every subscribed phone';
+  if (!confirm(`Send this to ${who} now?\n\n${preview}`)) return;
   run(false);
 });
 
